@@ -25,11 +25,9 @@ await test('Save and rebuild fences the path write and rebuilds once after confi
   }
 
   const ns = 'dsh-git-bash-on-win';
-  const messages = (lang: string) => (require(ns + '/locale/' + lang + '.json') as { messages: Record<string, string> }).messages;
-  const dictionaries = { zh: messages('zh'), en: messages('en') };
+  let dictionaries!: Record<'en' | 'zh', Record<string, string>>;
   const rebuild = t.mock.fn(async () => new Response(null, { status: 204 }));
   const fetch = t.mock.fn(async (url: string, options: RequestInit) => {
-    if (url === 'api/git-bash-on-win/locales') return Response.json({ ok: true, dictionaries });
     assert.equal(url, 'api/git-bash-on-win/rebuild');
     assert.deepEqual({ ...options }, { method: 'POST', redirect: 'error' });
     return rebuild();
@@ -53,8 +51,12 @@ await test('Save and rebuild fences the path write and rebuilds once after confi
   function SettingsValueField() { return null; }
   function Toast() { return null; }
   const applyContext = {
-    fiber: { uid: 1 }, effect: (setup: () => unknown) => setup(),
-    locale: { register() {} }, configForms: { get: () => form },
+    effect: (setup: () => unknown) => setup(),
+    locale: { register(namespace: string, shipped: typeof dictionaries) { assert.equal(namespace, ns); dictionaries = shipped; } },
+    configForms: { get: () => form, describe: () => ({
+      getSnapshot: () => ({ view: { namespaces: [{ ns: 'pwsh-sandbox', schema: {} }] } }), subscribe: () => () => {},
+    }) },
+    settingsSchema: { rehydrate: () => ({ dict: { gitBashPath: {} } }) },
     slots: {
       inject: (_slot: string, setup: () => void) => setup(),
       register(entry: { name: string; inject(): Partial<PageProps> }, component: typeof Page) {
@@ -62,16 +64,17 @@ await test('Save and rebuild fences the path write and rebuilds once after confi
       },
     },
   };
-  const load = t.mock.fn<(entry: { factory(require: (name: string) => unknown): { apply(ctx: unknown): Promise<void> } }) => void>();
+  const load = t.mock.fn<(entry: { factory(require: (name: string) => unknown): { apply(ctx: unknown): void } }) => void>();
   const client = require.resolve(ns + '/client');
   new Script(readFileSync(client, 'utf8'), { filename: client }).runInNewContext({
-    window: { __ModuleLoader__: { load } }, fetch, Error, AbortController, clearTimeout, setTimeout,
+    window: { __ModuleLoader__: { load } }, fetch, Error,
   });
-  await load.mock.calls[0]!.arguments[0].factory(name => {
+  load.mock.calls[0]!.arguments[0].factory(name => {
     if (name === 'react') return React;
     return { SettingsForm, SettingsValueField, Modal, Toast };
   }).apply(applyContext);
 
+  assert.equal(fetch.mock.callCount(), 0);
   let language: keyof typeof dictionaries = 'en';
   const useShellForm = <T,>(select: (s: Snapshot) => T) => select(React.useSyncExternalStore(form.subscribe, form.getSnapshot));
   const translate: PageProps['t'] = (key, params) => key === 'close' ? (language === 'en' ? 'Close' : '关闭')

@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict';
-import { access, realpath, stat, unlink, writeFile } from 'node:fs/promises';
-import { dirname, join, resolve, sep } from 'node:path';
+import { access, stat, unlink, writeFile } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
-import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write';
 import { chromium, type BrowserContext, type Locator, type Page } from 'playwright-core';
 import { installedDsh } from '../scripts/installed-dsh.ts';
 import { chromeExecutable, pnpmExecutable, profileEnvironment, localSpawn, runFixtureCommand, runtimeFixture, success } from './fixtures.ts';
@@ -42,7 +41,7 @@ await test('installed DSH presents rebuild failures and conflicts in native dial
   const spawn = await localSpawn(t);
   const fixture = await runtimeFixture(t, 'ucrt64', join('home', '.dsh-git-bash-on-win'));
   const valid = fixture.request.gitBashPath!, originalLinks = (await stat(valid)).nlink;
-  const home = join(fixture.directory, 'home'), profile = join(home, 'profiles/web');
+  const home = join(fixture.directory, 'home');
   const env = profileEnvironment(fixture.directory, home);
   const cli = join(dirname(runtime.manifest), 'lib/bin.js'), cwd = fixture.workspace;
   success(await runFixtureCommand(spawn, [process.execPath, cli, '--profile', 'web', '--dump-config'], cwd, env, t.signal));
@@ -50,11 +49,6 @@ await test('installed DSH presents rebuild failures and conflicts in native dial
   const repo = resolve(import.meta.dirname, '..');
   success(await runFixtureCommand(spawn, [process.execPath, join(repo, 'scripts/plugin.ts'), pnpm, 'web', 'add',
     'file:' + repo.replaceAll('\\', '/')], cwd, env, t.signal));
-
-  // Extend only this installed fixture with one translated label; the other keys fall back to English.
-  const catalogs = await realpath(join(profile, 'node_modules/dsh-git-bash-on-win/locale'));
-  assert.ok(catalogs.startsWith(await realpath(fixture.directory) + sep));
-  await writeFileAtomic(join(catalogs, 'fr.json'), JSON.stringify({ messages: { 'action.saveRebuild': 'Enregistrer et reconstruire' } }), { mode: 0o600 });
 
   const gate = join(home, 'hold-rebuild'), entered = join(home, 'rebuild-entered');
   const preload = join(home, 'hold-rebuild.mjs');
@@ -187,7 +181,7 @@ await test('installed DSH presents rebuild failures and conflicts in native dial
           hasText: /^Run commands with Git Bash on Windows x64 under DSH's current sandbox policy\.$/,
         }).waitFor();
         await path.fill(missing);
-        const save = page.getByRole('button', { name: 'Enregistrer et reconstruire', exact: true });
+        const save = page.getByRole('button', { name: 'Save and rebuild', exact: true });
         await save.click();
         const dialog = page.getByRole('dialog', { name: 'Path saved, but runtime rebuild failed' });
         await dialog.waitFor();

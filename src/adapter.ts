@@ -1,7 +1,5 @@
-import type {} from '@deepseek-ai/dsh-client-connection';
 import type { Context } from '@deepseek-ai/cordis';
 import type { Entry } from '@deepseek-ai/cordis-plugin-loader';
-import { registerCatalogs } from './locale/catalogs.ts';
 import { LocalizedError } from './locale/errors.ts';
 
 export const inject = { loader: { await: false } };
@@ -50,9 +48,4 @@ export async function apply(ctx: Context): Promise<void> {
   }
   if (!changed.some(({ entry }) => entry.options.id === 'pwsh-sandbox')) throw new LocalizedError('error.shellEntryRequired', { entry: 'pwsh-sandbox' });
   ctx.provide('gitBashAdapter', {});
-  if (process.arch === 'x64') {
-    ctx.inject(['profileContext', 'connection'], scope => {
-      registerCatalogs(scope.connection.fetch, 'git-bash-on-win');
-    });
-  }
 }

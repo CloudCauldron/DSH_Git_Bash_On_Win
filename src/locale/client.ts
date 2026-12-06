@@ -1,34 +1,7 @@
-import { catalogUrl, isDictionary, message, type Dictionaries, type Failure, type LocalizedMessage, type LocalizedProps, type Messages } from './shared.ts';
-
-export interface LocaleClientContext {
-  fiber: { uid: number | null };
-  effect(register: () => () => void, label: string): unknown;
-  locale: { register(namespace: string, dictionaries: Dictionaries): () => void };
-}
-
-export async function registerClientLocale(ctx: LocaleClientContext, namespace: string, id = namespace): Promise<void> {
-  const response = await fetch(catalogUrl(id), { cache: 'no-store', redirect: 'error' });
-  if (ctx.fiber.uid === null) return;
-  if (!response.ok) throw Object.assign(new Error(`Locale catalogs: HTTP ${response.status}`), {
-    messages: [message('error.localeHttp', { status: String(response.status) })],
-  });
-  const data = await response.json() as { ok?: boolean; dictionaries?: Record<string, unknown> } | null;
-  if (ctx.fiber.uid === null) return;
-  const catalogs = data?.dictionaries;
-  if (data?.ok !== true || !catalogs || !isDictionary(catalogs.en)) {
-    throw Object.assign(new Error('Invalid locale catalogs.'), { messages: [message('error.invalidLocaleDictionaries')] });
-  }
-  const dictionaries = Object.fromEntries(Object.entries(catalogs).filter((entry): entry is [string, Messages] => isDictionary(entry[1])));
-  ctx.effect(() => ctx.locale.register(namespace, dictionaries), 'locale dictionaries');
-}
-
-export class ApiError extends Error {
-  readonly failure: Failure;
-  constructor(failure: Failure) { super(failure.error); this.failure = failure; }
-}
+import { message, type Failure, type LocalizedMessage, type LocalizedProps } from './shared.ts';
 
 export function asFailure(error: unknown): Failure {
-  return error instanceof ApiError ? error.failure : { error: error instanceof Error ? error.message : String(error) };
+  return { error: error instanceof Error ? error.message : String(error) };
 }
 
 export async function readFailure(response: Response): Promise<Failure> {

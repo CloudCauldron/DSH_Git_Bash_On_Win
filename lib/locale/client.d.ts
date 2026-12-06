@@ -1,18 +1,4 @@
-import { type Dictionaries, type Failure, type LocalizedMessage, type LocalizedProps } from './shared.ts';
-export interface LocaleClientContext {
-    fiber: {
-        uid: number | null;
-    };
-    effect(register: () => () => void, label: string): unknown;
-    locale: {
-        register(namespace: string, dictionaries: Dictionaries): () => void;
-    };
-}
-export declare function registerClientLocale(ctx: LocaleClientContext, namespace: string, id?: string): Promise<void>;
-export declare class ApiError extends Error {
-    readonly failure: Failure;
-    constructor(failure: Failure);
-}
+import { type Failure, type LocalizedMessage, type LocalizedProps } from './shared.ts';
 export declare function asFailure(error: unknown): Failure;
 export declare function readFailure(response: Response): Promise<Failure>;
 type ReactAPI = typeof import('react');

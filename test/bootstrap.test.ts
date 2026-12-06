@@ -8,6 +8,7 @@ import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Script } from 'node:vm';
 import { Context } from '@deepseek-ai/cordis';
+import Schema from '@deepseek-ai/schemastery';
 import Loader, { type EntryChange } from '@deepseek-ai/cordis-plugin-loader';
 import { SandboxBashExecutor } from '@deepseek-ai/dsh-bash-sandbox';
 import * as NativeBashTool from '@deepseek-ai/dsh-tool-bash';
@@ -15,9 +16,9 @@ import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write';
 import { ESLint } from 'eslint';
 import ts from 'typescript';
 import { parse } from 'yaml';
+import en from '../locale/en.json' with { type: 'json' };
 import GitBashExecutor, { type Config } from '../src/index.ts';
 import * as Adapter from '../src/adapter.ts';
-import { readDictionaries } from '../src/locale/catalogs.ts';
 import GitBashPreset from '../src/preset.ts';
 import * as BashTool from '../src/tool.ts';
 import { installedDsh, SUPPORTED_DSH } from '../scripts/installed-dsh.ts';
@@ -122,92 +123,92 @@ await test('bundle adaptation preserves Loader entry/config identity and restore
   assert.deepEqual(packageJson.dsh.bundle, { patch: './cordis.patch.yml', platforms: ['win32'] });
 });
 
-await test('the classic client registers dictionaries and the bundle slot after one locale request', async t => {
+await test('the classic client registers packaged locales synchronously and follows the live Shell schema', async t => {
   const ns = 'dsh-git-bash-on-win', slot = 'plugins.bundle.config';
   assert.deepEqual(packageJson.dsh.client, { platform: 'web', inject: [
     '@deepseek-ai/dsh-client-ui-plugin-manager', '@deepseek-ai/dsh-client-ui-settings', '@deepseek-ai/dsh-client-locale',
   ] });
-  type ClientPlugin = { inject: string[]; apply(ctx: unknown): Promise<void> };
-  type Registration = { id: string; factory(require: (name: string) => unknown): ClientPlugin };
-  const load = t.mock.fn<(entry: Registration) => void>();
-  const dictionaries = { zh: { 'path.label': 'Git Bash 路径' }, en: { 'path.label': 'Git Bash path' }, fr: { 'path.label': 'Chemin Git Bash' } };
-  const request = t.mock.fn(async (url: string, options: RequestInit) => {
-    assert.equal(url, 'api/git-bash-on-win/locales');
-    assert.deepEqual({ ...options }, { cache: 'no-store', redirect: 'error' });
-    return Response.json({ ok: true, dictionaries });
-  });
-  const client = require.resolve(ns + '/client');
-  new Script(readFileSync(client, 'utf8'), { filename: client })
-    .runInNewContext({ window: { __ModuleLoader__: { load } }, fetch: request });
-  assert.equal(load.mock.callCount(), 1);
-  assert.equal(request.mock.callCount(), 0);
-  const [entry] = load.mock.calls[0]!.arguments;
-  assert.equal(entry.id, ns);
-  const hostRequire = t.mock.fn((name: string) => {
-    assert.ok(['react', '@deepseek-ai/dsh-client-ui-primitives'].includes(name));
-    return {};
-  });
-  const plugin = entry.factory(hostRequire);
-  assert.deepEqual(hostRequire.mock.calls.map(call => call.arguments[0]), ['react', '@deepseek-ai/dsh-client-ui-primitives']);
-  assert.deepEqual([...plugin.inject], ['slots', 'configForms', 'locale']);
-  assert.equal(request.mock.callCount(), 0);
+  const request = t.mock.fn(() => assert.fail('unexpected HTTP request'));
+  function load<T>(name: string, hostRequire: (name: string) => unknown = () => ({})) {
+    const client = require.resolve(name + '/client');
+    const register = t.mock.fn<(entry: { id: string; factory(require: typeof hostRequire): T }) => void>();
+    new Script(readFileSync(client, 'utf8'), { filename: client })
+      .runInNewContext({ window: { __ModuleLoader__: { load: register } }, navigator: { languages: ['en'] }, fetch: request });
+    assert.equal(register.mock.callCount(), 1);
+    const [entry] = register.mock.calls[0]!.arguments;
+    assert.equal(entry.id, name);
+    return entry.factory(hostRequire);
+  }
 
   const ctx = new Context();
   t.after(() => ctx.fiber.dispose());
-  const fiber = ctx.plugin(() => {});
-  await fiber;
-  const disposeLocale = t.mock.fn();
-  const registerLocale = t.mock.fn<(ns: string, dictionaries: Record<string, unknown>) => () => void>(() => disposeLocale);
+  const { LocaleRuntime } = load<typeof import('@deepseek-ai/dsh-client-locale/client')>('@deepseek-ai/dsh-client-locale');
+  const locale = new LocaleRuntime(ctx);
+  ctx.effect(() => locale.addLanguage({ id: 'fr', label: 'Français', fallback: 'en' }));
+  const translate = locale.bind(ns);
+  const hostRequire = t.mock.fn<(name: string) => object>(() => ({}));
+  const plugin = load<{ inject: string[]; apply(ctx: unknown): void }>(ns, hostRequire);
+  assert.deepEqual(hostRequire.mock.calls.map(call => call.arguments[0]), ['react', '@deepseek-ai/dsh-client-ui-primitives']);
+  assert.deepEqual([...plugin.inject], ['slots', 'configForms', 'settingsSchema', 'locale']);
+
   const form = {};
-  const get = t.mock.fn<(id: string) => object>(() => form);
-  type SlotEntry = { name: string; key?: string; id?: string; locale: string; inject(): { shellForm: unknown; hooks: { shellForm: unknown } } };
-  const register = t.mock.fn<(entry: SlotEntry, component: unknown) => void>();
-  const context = {
-    fiber, effect: fiber.effect.bind(fiber), locale: { register: registerLocale }, configForms: { get },
-    slots: { inject(name: string, setup: () => void) { assert.equal(name, slot); setup(); }, register },
+  const get = (id: string) => { assert.equal(id, 'pwsh-sandbox'); return form; };
+  let view: { namespaces: { ns: string; schema: unknown }[] } | undefined;
+  const listeners = new Set<() => void>();
+  const mirror = {
+    getSnapshot: () => ({ view }),
+    subscribe(fn: () => void) { listeners.add(fn); return () => { listeners.delete(fn); }; },
   };
-
-  request.mock.mockImplementationOnce(async () => new Response(null, { status: 404 }));
-  await assert.rejects(plugin.apply(context), error => {
-    const e = error as Error & { messages: unknown };
-    assert.match(e.message, /HTTP 404/);
-    assert.deepEqual(structuredClone(e.messages), [{ key: 'error.localeHttp', params: { status: '404' } }]);
-    return true;
+  const publish = (schema?: unknown) => {
+    view = { namespaces: schema === undefined ? [] : [{ ns: 'pwsh-sandbox', schema }] };
+    for (const sync of listeners) sync();
+  };
+  type Slot = { name: string; key: string; locale: string; inject(): { shellForm: unknown; hooks: { shellForm: unknown } } };
+  let mounted = 0;
+  const register = t.mock.fn((config: Slot, component: unknown) => {
+    assert.deepEqual([config.name, config.key, config.locale], [slot, ns, ns]);
+    assert.equal(typeof component, 'function');
+    const injection = config.inject();
+    assert.equal(injection.shellForm, form);
+    assert.equal(injection.hooks.shellForm, form);
+    assert.equal(++mounted, 1);
+    return () => { mounted--; };
   });
-  request.mock.mockImplementationOnce(async () => Response.json({ ok: true, dictionaries: { zh: {} } }));
-  await assert.rejects(plugin.apply(context), error => {
-    assert.deepEqual(structuredClone((error as { messages: unknown }).messages), [{ key: 'error.invalidLocaleDictionaries' }]);
-    return true;
-  });
-  assert.equal(registerLocale.mock.callCount(), 0);
-  assert.equal(register.mock.callCount(), 0);
-  await plugin.apply(context);
-  assert.equal(request.mock.callCount(), 3, 'one request per activation');
-  assert.deepEqual(structuredClone(registerLocale.mock.calls.map(call => call.arguments)), [[ns, dictionaries]]);
-  assert.deepEqual(get.mock.calls.map(call => call.arguments[0]), ['pwsh-sandbox']);
-  assert.equal(register.mock.callCount(), 1);
-  const [config, component] = register.mock.calls[0]!.arguments;
-  assert.deepEqual([config.name, config.key, config.locale], [slot, ns, ns]);
-  assert.equal(typeof component, 'function');
-  const injection = config.inject();
-  assert.equal(injection.shellForm, form);
-  assert.equal(injection.hooks.shellForm, form);
-  let respond!: (response: Response) => void;
-  request.mock.mockImplementationOnce(() => new Promise(resolve => { respond = resolve; }));
-  const pending = plugin.apply(context);
-  await fiber.dispose();
-  respond(new Response(null, { status: 503 }));
-  await pending;
-  assert.equal(registerLocale.mock.callCount(), 1);
-  assert.equal(disposeLocale.mock.callCount(), 1);
-  assert.equal(register.mock.callCount(), 1);
-
-  const englishOnly = ctx.plugin(() => {});
-  await englishOnly;
-  request.mock.mockImplementationOnce(async () => Response.json({ ok: true, dictionaries: { en: dictionaries.en } }));
-  await plugin.apply({ ...context, fiber: englishOnly, effect: englishOnly.effect.bind(englishOnly) });
-  assert.deepEqual(structuredClone(registerLocale.mock.calls.at(-1)!.arguments), [ns, { en: dictionaries.en }]);
-  await englishOnly.dispose();
+  for (let i = 0; i < 2; i++) {
+    const scope = ctx.plugin(child => {
+      const effect = child.effect.bind(child);
+      const result = plugin.apply({ effect, locale, configForms: { get, describe: () => mirror },
+        settingsSchema: { rehydrate: (value: Schema) => new Schema(value) },
+        slots: { inject(name: string, setup: () => () => void) { assert.equal(name, slot); return effect(setup); }, register } });
+      assert.equal(result, undefined);
+      assert.equal(translate('path.label'), 'Git Bash path');
+    });
+    await scope;
+    assert.equal(mounted, 0);
+    publish(SandboxBashExecutor.Config.toJSON());
+    assert.equal(mounted, 0, 'stock Shell settings do not expose the Git Bash page');
+    publish(GitBashExecutor.Config.toJSON());
+    publish(GitBashExecutor.Config.toJSON());
+    assert.equal(mounted, 1);
+    for (const [language, label] of [['zh', 'Git Bash 路径'], ['en', 'Git Bash path'], ['zh', 'Git Bash 路径'], ['fr', 'Git Bash path']] as const) {
+      locale.setLocale(language);
+      assert.equal(translate('path.label'), label);
+    }
+    publish(null);
+    assert.equal(mounted, 0, 'an unreadable schema removes the slot');
+    publish(GitBashExecutor.Config.toJSON());
+    publish(undefined);
+    assert.equal(mounted, 0, 'disabling the executor removes the slot');
+    publish(GitBashExecutor.Config.toJSON());
+    assert.equal(mounted, 1);
+    await scope.dispose();
+    assert.equal(translate('path.label'), 'path.label');
+    assert.equal(mounted, 0);
+    assert.equal(listeners.size, 0);
+    publish(undefined);
+  }
+  assert.equal(register.mock.callCount(), 6);
+  assert.equal(request.mock.callCount(), 0);
 });
 
 await test('public pinned dependencies resolve and atomic-write is usable', async t => {
@@ -250,6 +251,7 @@ await test('CLI identity validation rejects invalid selections without an instal
 });
 
 await test('maintained compiler graphs, lint and emitted public exports exclude non-production inputs from the package', async () => {
+  const messageKeys = new Set<string>();
   for (const config of ['tsconfig.json', 'tsconfig.build.json']) {
     const filename = join(root, config);
     const raw = ts.readConfigFile(filename, ts.sys.readFile);
@@ -257,11 +259,10 @@ await test('maintained compiler graphs, lint and emitted public exports exclude 
     const parsed = ts.parseJsonConfigFileContent(raw.config, ts.sys, root);
     assert.deepEqual(parsed.errors, []);
     const program = ts.createProgram(parsed.fileNames, parsed.options);
-    const en = (require('dsh-git-bash-on-win/locale/en.json') as { messages: Record<string, string> }).messages;
     const local = program.getSourceFiles().map(file => relative(root, file.fileName).replaceAll('\\', '/'))
       .filter(file => !file.split('/').includes('node_modules'));
     assert.ok(local.length);
-    for (const file of local) assert.match(file, config === 'tsconfig.build.json' ? /^src\// : /^(src|scripts|test)\//);
+    for (const file of local.filter(file => !['locale/en.json', 'locale/zh.json'].includes(file))) assert.match(file, config === 'tsconfig.build.json' ? /^src\// : /^(src|scripts|test)\//);
     if (config === 'tsconfig.json') {
       assert.ok(local.includes('scripts/plugin.ts'));
       assert.ok(local.includes('test/bootstrap.test.ts'));
@@ -275,13 +276,14 @@ await test('maintained compiler graphs, lint and emitted public exports exclude 
           const comparesTempName = node.text === 'tmp' && parent && ts.isBinaryExpression(parent)
             && parent.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken;
           if (!comparesTempName) assert.doesNotMatch(node.text, /(?:^|[\\/])(?:docs|tmp)(?:[\\/]|$)/, source.fileName);
-          if (/^error\.\w+$/.test(node.text)) assert.ok(Object.hasOwn(en, node.text), node.text);
+          if (/^(?:action|error|form|path|rebuild|save)\.\w+$/.test(node.text)) messageKeys.add(node.text);
         }
         ts.forEachChild(node, child => visit(child, node));
       };
       visit(source);
     }
   }
+  assert.deepEqual(messageKeys, new Set(Object.keys(en.messages)));
   const eslint = new ESLint({ cwd: root });
   for (const path of ['tmp/probe.ts', 'lib/index.js']) assert.equal(await eslint.isPathIgnored(path), true);
   assert.equal(await eslint.isPathIgnored('test/bootstrap.test.ts'), false);
@@ -374,23 +376,17 @@ await test('checkout install, offline recovery and removal preserve shared Shell
   const localeFiles = filesUnder(join(root, 'locale'));
   assert.deepEqual(filesUnder(join(packageRoot, 'locale')), localeFiles);
   for (const file of localeFiles) assert.deepEqual(readFileSync(join(packageRoot, 'locale', file)), readFileSync(join(root, 'locale', file)));
-  const english = readDictionaries().en!;
-  const placeholders = (value: string) => value.match(/{[a-zA-Z0-9_]+}/g)?.sort() ?? [];
   for (const file of localeFiles) {
     const path = profileRequire.resolve('dsh-git-bash-on-win/locale/' + file);
     assert.equal(realpathSync(path), join(packageRoot, 'locale', file));
-    const { meta, messages } = JSON.parse(readFileSync(path, 'utf8')) as {
-      meta?: { title: string; description: string; detail: string }; messages: Record<string, string>;
+    const { meta } = JSON.parse(readFileSync(path, 'utf8')) as {
+      meta?: { title: string; description: string; detail: string };
     };
     if (file === 'en.json' || file === 'zh.json') {
       assert.equal(meta?.title, 'DSH Git Bash on Windows');
       assert.ok(meta.description.trim());
       assert.equal(meta.detail, file === 'zh.json' ? 'README.zh.md' : 'README.md');
       assert.deepEqual(readFileSync(join(packageRoot, meta.detail)), readFileSync(join(root, meta.detail)));
-    }
-    for (const [key, value] of Object.entries(messages)) {
-      assert.ok(Object.hasOwn(english, key), key);
-      assert.deepEqual(placeholders(value), placeholders(english[key]!), key);
     }
   }
   assert.equal(realpathSync(profileRequire.resolve('dsh-git-bash-on-win/client')), join(packageRoot, 'lib', 'client.js'));
@@ -402,7 +398,7 @@ await test('checkout install, offline recovery and removal preserve shared Shell
   const identityEntry = join(fixture.directory, 'profile-identity.mjs');
   await writeFile(identityEntry, `
     import assert from 'node:assert/strict';
-    import fs, { existsSync, readFileSync } from 'node:fs';
+    import fs, { existsSync } from 'node:fs';
     import { createRequire, syncBuiltinESMExports } from 'node:module';
     import { join, toNamespacedPath } from 'node:path';
     import { mock } from 'node:test';
@@ -442,18 +438,8 @@ await test('checkout install, offline recovery and removal preserve shared Shell
       await ctx.plugin(Credentials);
       await ctx.plugin(Connection);
       const routes = ctx.connection.createSharedFetchHandler('/api');
-      const url = 'http://localhost/api/git-bash-on-win/locales';
-      const get = (method = 'GET', peer = ctx.connection.browserPeer) => routes.fetch(new Request(url, { method }), peer);
-      assert.equal((await get()).status, 404, 'no route outside a profile');
-      const profileScope = ctx.plugin(scope => { scope.provide('profileContext', { dir, home, installAnchor }); });
-      await profileScope;
+      ctx.provide('profileContext', { dir, home, installAnchor });
       await ctx.loader.await();
-      assert.equal((await get('POST')).status, 404);
-      assert.equal((await get('GET', { principal: { kind: 'other' } })).status, 403);
-      const response = await get();
-      assert.equal(response.status, 200);
-      const dictionaries = ${JSON.stringify(readDictionaries())};
-      assert.deepEqual(await response.json(), { ok: true, dictionaries });
       const rebuild = (method = 'POST', peer = ctx.connection.browserPeer) =>
         routes.fetch(new Request('http://localhost/api/git-bash-on-win/rebuild', { method }), peer);
       assert.equal((await rebuild()).status, 404, 'only a live executor owns the rebuild route');
@@ -464,20 +450,16 @@ await test('checkout install, offline recovery and removal preserve shared Shell
       });
       await services;
       await ctx.loader.await();
-      assert.equal((await rebuild('GET')).status, 404);
-      assert.equal((await rebuild('POST', { principal: { kind: 'other' } })).status, 403);
-      assert.equal(existsSync(join(home, '.dsh-git-bash-on-win')), false, 'discovery and dictionary reads leave the runtime cold');
-      const patchFile = join(dir, 'cordis.patch.yml');
-      const beforeRead = readFileSync(patchFile, 'utf8');
+      assert.equal(existsSync(join(home, '.dsh-git-bash-on-win')), false, 'discovery leaves the runtime cold');
       // Observe the configured executable's existence check with the real executor active.
       const stat = mock.method(fs, 'lstatSync');
       syncBuiltinESMExports();
       const probed = () => stat.mock.calls.some(call => call.arguments[0] === toNamespacedPath(shellConfig.gitBashPath));
       const rebuilds = mock.method(Executor.prototype, 'rebuildRuntime');
-      assert.deepEqual(await (await get()).json(), { ok: true, dictionaries });
+      assert.equal((await rebuild('GET')).status, 404);
+      assert.equal((await rebuild('POST', { principal: { kind: 'other' } })).status, 403);
       assert.equal(probed(), false);
       assert.equal(rebuilds.mock.callCount(), 0);
-      assert.equal(readFileSync(patchFile, 'utf8'), beforeRead);
       const feedbackUrl = 'http://localhost/api/git-bash-on-win/feedback';
       for (const method of ['GET', 'POST']) assert.equal((await routes.fetch(new Request(feedbackUrl, { method }), ctx.connection.browserPeer)).status, 404);
       const first = rebuild();
@@ -490,9 +472,6 @@ await test('checkout install, offline recovery and removal preserve shared Shell
       await services.dispose();
       await ctx.loader.await();
       assert.equal((await rebuild()).status, 404, 'disposing the executor releases the route');
-      assert.equal((await get()).status, 200, 'dictionary reads are independent of the executor');
-      await profileScope.dispose();
-      assert.equal((await get()).status, 404, 'the injection scope releases the route');
       for (const [name, field] of Object.entries(SandboxBashExecutor.Config.dict)) assert.equal(Executor.Config.dict[name], field);
     } finally { mock.restoreAll(); syncBuiltinESMExports(); await ctx.fiber.dispose(); }
   `);

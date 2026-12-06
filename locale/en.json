@@ -25,9 +25,6 @@
 
     "error.separator": "; ",
     "error.unknown": "Unknown error.",
-    "error.invalidLocaleDictionaries": "Invalid locale catalogs.",
-    "error.invalidLocaleDictionary": "Invalid locale catalog.",
-    "error.localeHttp": "Locale catalogs: HTTP {status}",
     "error.httpStatus": "HTTP {status}",
 
     "error.dshManifestPath": "{variable} must be an absolute {manifest} path.",

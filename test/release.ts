@@ -77,7 +77,7 @@ else await test('independent release packs install, execute, share a cache and u
   const git = (...args: string[]) => execFileSync('git.exe', args, { cwd: checkout, encoding: 'utf8' });
   assert.equal(git('diff', '--name-only', '--', 'lib'), '', 'Release build differs from the tracked lib files');
   const tracked = git('ls-files', '-z').split('\0').filter(Boolean);
-  const shipped = tracked.filter(file => /^(?:lib\/|locale\/|package\.json$|cordis\.patch\.yml$|README(?:_CN)?\.md$)/.test(file)).sort();
+  const shipped = tracked.filter(file => /^(?:lib\/|locale\/|package\.json$|cordis\.patch\.yml$|README(?:\.zh)?\.md$)/.test(file)).sort();
   const archives: string[] = [];
   for (const lane of ['a', 'b']) {
     const tree = join(staging, lane), output = join(tree, 'out');

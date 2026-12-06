@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module';
-import { message, type Failure, type LocalizedMessage, type Messages } from './shared.ts';
+import { message, type Failure, type LocalizedMessage } from './shared.ts';
 
 type Params = LocalizedMessage['params'];
 const require = createRequire(import.meta.url);
@@ -7,7 +7,7 @@ const require = createRequire(import.meta.url);
 /** Standalone tools use English. A missing or damaged catalog must not mask the original failure. */
 function english({ key, params }: LocalizedMessage): string {
   try {
-    const { messages } = require('../../locale/en.json') as { messages: Messages };
+    const { messages } = require('../../locale/en.json') as { messages: Record<string, string> };
     return (messages[key] ?? key).replace(/\{(\w+)\}/g, (token, name: string) => String(params?.[name] ?? token));
   } catch { return key; }
 }

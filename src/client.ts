@@ -1,5 +1,15 @@
-import { asFailure, readFailure, registerClientLocale, renderFailure, withCode, type LocaleClientContext } from './locale/client.ts';
+import type { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client';
+import type {} from '@deepseek-ai/dsh-client-ui-slots';
+import en from '../locale/en.json' with { type: 'json' };
+import zh from '../locale/zh.json' with { type: 'json' };
+import { asFailure, readFailure, renderFailure, withCode } from './locale/client.ts';
 import type { Failure, LocalizedProps } from './locale/shared.ts';
+
+declare module '@deepseek-ai/dsh-client-ui-slots' {
+  interface LocaleNamespaceMap {
+    'dsh-git-bash-on-win': keyof typeof en.messages | keyof typeof zh.messages;
+  }
+}
 
 declare global {
   interface Window {
@@ -24,12 +34,12 @@ window.__ModuleLoader__.load({
       shellForm: ShellForm;
       useShellForm<T>(select: (snapshot: Snapshot) => T): T;
     }
-    interface ClientContext extends Pick<import('@deepseek-ai/cordis').Context, 'fiber' | 'effect' | 'configForms'> {
-      locale: LocaleClientContext['locale'];
+    interface ClientContext extends Pick<import('@deepseek-ai/cordis').Context, 'effect' | 'configForms' | 'settingsSchema'> {
+      locale: Pick<LocaleRuntime, 'register'>;
       slots: {
-        inject(name: string, setup: () => void): void;
+        inject(name: string, setup: () => () => void): () => void;
         register<P>(entry: { name: string; key?: string; id?: string; locale: string; inject?(): object },
-          component: import('react').ComponentType<P>): void;
+          component: import('react').ComponentType<P>): () => void;
       };
     }
 
@@ -119,15 +129,34 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots', 'configForms', 'locale'],
-      async apply(ctx: ClientContext) {
-        await registerClientLocale(ctx, ns, 'git-bash-on-win');
-        if (ctx.fiber.uid === null) return;
+      inject: ['slots', 'configForms', 'settingsSchema', 'locale'],
+      apply(ctx: ClientContext) {
+        ctx.effect(() => ctx.locale.register(ns, { en: en.messages, zh: zh.messages }), 'locale dictionaries');
+        const mirror = ctx.configForms.describe();
         const form = ctx.configForms.get<ShellSettings>('pwsh-sandbox');
-        ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
-          name: 'plugins.bundle.config', key: ns, locale: ns,
-          inject: () => ({ shellForm: form, hooks: { shellForm: form } }),
-        }, GitBashPage));
+        ctx.slots.inject('plugins.bundle.config', () => {
+          let remove: (() => void) | undefined;
+          const sync = () => {
+            const shell = mirror.getSnapshot().view?.namespaces.find(row => row.ns === 'pwsh-sandbox');
+            let supported = false;
+            if (shell) {
+              try { supported = !!ctx.settingsSchema.rehydrate(shell.schema).dict?.gitBashPath; }
+              catch { /* An unreadable schema cannot establish executor support. */ }
+            }
+            if (supported) {
+              remove ??= ctx.slots.register({
+                name: 'plugins.bundle.config', key: ns, locale: ns,
+                inject: () => ({ shellForm: form, hooks: { shellForm: form } }),
+              }, GitBashPage);
+            } else {
+              remove?.();
+              remove = undefined;
+            }
+          };
+          sync();
+          const unsubscribe = mirror.subscribe(sync);
+          return () => { unsubscribe(); remove?.(); };
+        });
       },
     };
   },

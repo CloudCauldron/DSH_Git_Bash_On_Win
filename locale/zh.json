@@ -2,7 +2,7 @@
   "meta": {
     "title": "DSH Git Bash on Windows",
     "description": "在 Windows x64 上使用 Git Bash 执行命令，遵循 DSH 当前的沙箱策略。",
-    "detail": "README_CN.md"
+    "detail": "README.zh.md"
   },
   "messages": {
     "form.unavailable": "配置不可用",

@@ -364,7 +364,7 @@ await test('checkout install, offline recovery and removal preserve shared Shell
   assert.deepEqual(parse(readFileSync(patchPath, 'utf8')), patches);
   const profileRequire = createRequire(join(profile, 'package.json'));
   const packageRoot = dirname(realpathSync(profileRequire.resolve('dsh-git-bash-on-win/package.json')));
-  assert.deepEqual(readdirSync(packageRoot).sort(), ['README.md', 'README_CN.md', 'cordis.patch.yml', 'lib', 'locale', 'package.json']);
+  assert.deepEqual(readdirSync(packageRoot).sort(), ['README.md', 'README.zh.md', 'cordis.patch.yml', 'lib', 'locale', 'package.json']);
   const builtFiles = filesUnder(join(root, 'lib'));
   assert.deepEqual(filesUnder(join(packageRoot, 'lib')), builtFiles);
   for (const file of ['cordis.patch.yml', ...builtFiles.map(name => join('lib', name))]) {
@@ -385,7 +385,7 @@ await test('checkout install, offline recovery and removal preserve shared Shell
     if (file === 'en.json' || file === 'zh.json') {
       assert.equal(meta?.title, 'DSH Git Bash on Windows');
       assert.ok(meta.description.trim());
-      assert.equal(meta.detail, file === 'zh.json' ? 'README_CN.md' : 'README.md');
+      assert.equal(meta.detail, file === 'zh.json' ? 'README.zh.md' : 'README.md');
       assert.deepEqual(readFileSync(join(packageRoot, meta.detail)), readFileSync(join(root, meta.detail)));
     }
     for (const [key, value] of Object.entries(messages)) {
